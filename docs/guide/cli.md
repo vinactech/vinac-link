@@ -1,6 +1,6 @@
 # Command line
 
-Run with `npx vinac-link <command>` (once it's on npm), `vinac <command>` from the tester package's
+Run with `vinac <command>` from the tester package's
 folder (`./vinac` on macOS and Linux), or `node connector/bin/vinac.mjs <command>` from anywhere.
 
 | Command | What it does |

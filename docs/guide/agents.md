@@ -44,7 +44,6 @@ codex plugin marketplace add vinactech/vinac-link       # then /plugins → VINA
 ```json
 { "mcpServers": { "vinac": { "command": "node", "args": ["<folder>/connector/bin/vinac.mjs", "mcp"] } } }
 ```
-(or `"command": "npx", "args": ["-y", "vinac-link", "mcp"]` once it's on npm).
 
 ### Local models (offline agents)
 

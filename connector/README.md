@@ -5,7 +5,7 @@ Developer notes. For users, start with the [main README](../README.md); security
 
 ## Run
 
-- `node bin/vinac.mjs start`: start in the background and open the page (what `npx vinac-link` does)
+- `node bin/vinac.mjs start`: start in the background and open the page
 - `node bin/vinac.mjs daemon --open`: run in this window instead (Ctrl+C stops it)
 - Windows: double-click `start-vinac.cmd`; macOS: `start-vinac.command`
 - No `npm install` needed; Node 22+. Keep this folder next to `../lab` (the sound modem).

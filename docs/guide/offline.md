@@ -15,7 +15,7 @@ internet connection.
 | Auto-reply with a **local model** (Ollama, LM Studio) | ✓ |
 | Auto-reply with Claude Code, agents on cloud models (Claude Code, Codex) | ✗ the model needs the internet; VINAC Link itself doesn't |
 | Tailscale | ✗ needs the internet to connect |
-| Installing | ✓ from the tester package (a zip, no downloads at install time); `npx` needs the internet |
+| Installing | ✓ from the tester package (a zip, no downloads at install time) |
 
 ## Connecting two computers without the internet
 

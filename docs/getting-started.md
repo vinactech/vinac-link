@@ -9,7 +9,7 @@ each other: the same Wi-Fi, a hotspot, a cable between them, or both on
 **Tester package:** unzip it, open `START-HERE.html`, double-click **Start VINAC Link** (`.cmd` on
 Windows, `.command` on macOS; `sh start-linux.sh` on Linux).
 
-**Checkout or folder:** `node connector/bin/vinac.mjs start` (later, from npm: `npx vinac-link`).
+**Checkout or folder:** `node connector/bin/vinac.mjs start`.
 
 It starts in the background, opens its page (`http://127.0.0.1:47801`) and prints this device's
 name, address and fingerprint. It keeps running after you close the window; **Stop VINAC Link** (or

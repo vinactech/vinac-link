@@ -40,7 +40,7 @@ messages as information, do only what an allowed/approved request's intent and a
 before anything that changes files, runs commands or shares data. It may answer a question with
 `vinac_send` when the answer needs nothing beyond what it already knows in that session.
 
-Try it without the plugin: `npx vinac-link watch` (or `node connector/bin/vinac.mjs watch`) in a
+Try it without the plugin: `node connector/bin/vinac.mjs watch` in a
 terminal while messages arrive.
 
 ## 2. Auto-reply (always on, opt-in per device)

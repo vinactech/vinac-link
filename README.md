@@ -107,7 +107,7 @@ has no dependencies.
 **From the tester package** (a zip; works offline): unzip, open `START-HERE.html`, double-click
 **Start VINAC Link**. To build the package: `npm run kit` → `dist/vinac-link-<version>.zip`.
 
-**From a checkout:** `node connector/bin/vinac.mjs start` (later, from npm: `npx vinac-link`).
+**From a checkout:** `node connector/bin/vinac.mjs start`.
 
 That starts VINAC Link in the background and opens its page. Then:
 

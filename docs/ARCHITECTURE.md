@@ -10,7 +10,7 @@
 | **Plugin** (`.claude-plugin/`, `.codex-plugin/`, `skills/`, `hooks/`) | the repo root | Claude Code / Codex plugin: tools, skills, a session-start note about unread items. |
 | **OpenClaw** (`openclaw/node`, `openclaw/gateway`) | node host + gateway | The same tools for OpenClaw agents, through OpenClaw's node connection. |
 | **Sound modem** (`lab/js`, `lab/worklets`) | browser | 4-FSK at 17.1/17.7/18.3/19.5 kHz, 100 bit/s, Reed-Solomon. Used for the pairing beacon and for secrets by sound. |
-| **CLI** (`connector/bin/vinac.mjs`) | terminal / npx | `start`, `setup`, `doctor`, `status`, `open`, `stop`, `daemon`, `mcp`. |
+| **CLI** (`connector/bin/vinac.mjs`) | terminal | `start`, `setup`, `doctor`, `status`, `open`, `stop`, `daemon`, `mcp`. |
 
 ## Protocol v3 (Noise)
 

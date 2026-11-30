@@ -316,7 +316,7 @@ Next: pair another computer on the page, then connect your agent:
     console.log(VERSION);
   } else {
     console.log(`VINAC Link ${VERSION}: a secure link between AI agents on your computers, no cloud needed.
-Usage: vinac <command>        (or: npx vinac-link <command>, or: node connector/bin/vinac.mjs <command>)
+Usage: vinac <command>        (or: node connector/bin/vinac.mjs <command>)
   start       start in the background and open the page (default)
   setup       how to connect Claude Code, Codex, OpenClaw, LM Studio, Goose or another MCP app
   doctor      check that everything works (changes nothing)
