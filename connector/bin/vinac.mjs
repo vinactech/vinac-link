@@ -19,6 +19,7 @@
 // vinac audit  [--verify] [--last N] [--json]      the hash-chained log of what happened (no message text)
 //   [--from DATE] [--to DATE] [--category C] [--who person|agent|device|service] [--agent NAME] [--device NAME] [--q TEXT]
 //   --csv (all matching, as CSV)   --check-report FILE (checks a signed report exported from the page)
+// vinac keystore [file [--yes] | auto]                 where keys are kept (Linux without a keyring: a user-only file, by choice)
 // vinac run --secret NAME[=ENV] ... [--show-output] -- COMMAND ARGS   run a program with secrets in its environment (approved on the page); values it prints show as [hidden: NAME]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +37,7 @@ import {macLifecycleAvailable,managedConnect,readOnlyStartupDiagnostics,withLaun
 import {maybeInstallFromVolume} from '../src/mac-install.js';
 
 const [command = 'start', ...rest] = process.argv.slice(2);
-const FLAGS = new Set(['open', 'tab', 'json', 'no-open', 'simple', 'verify', 'all', 'show-output', 'csv', 'recover', 'force-recovery', 'sample', 'remove', 'status', 'replace-plugin']);
+const FLAGS = new Set(['yes', 'open', 'tab', 'json', 'no-open', 'simple', 'verify', 'all', 'show-output', 'csv', 'recover', 'force-recovery', 'sample', 'remove', 'status', 'replace-plugin']);
 const REPEAT = new Set(['secret']);
 const opt = { _: [], cmd: [] };
 for (let i = 0; i < rest.length; i++) {
@@ -137,6 +138,27 @@ Next: pair another computer on the page, then connect your agent:
   } else if (command === 'doctor') {
     const checks = await doctor({ home });
     console.log(opt.json ? JSON.stringify(checks, null, 2) : formatChecks(checks));
+  } else if (command === 'keystore') {
+    // vinac keystore [file [--yes] | auto]: where VINAC Link keeps its keys. "file" is for Linux without a
+    // working keyring; it is the person's choice, asked here (or with --yes), never made silently.
+    const ks = await import('../src/keystore.js');
+    const what = opt._[0];
+    if (what === 'file') {
+      if (!opt.yes) {
+        if (!process.stdin.isTTY) fail('add --yes to confirm: keys will be kept in a plain file only your user account can read.');
+        console.log('VINAC Link will keep its keys in a plain file that only your user account can read, instead of the\nsystem keyring. Programs running as you can read it, and so can anyone with your disk unless it is encrypted.');
+        const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });
+        const a = (await rl.question('Keep keys in a file? [y/N] ')).trim().toLowerCase(); rl.close();
+        if (a !== 'y' && a !== 'yes') { console.log('Nothing changed.'); process.exit(0); }
+      }
+      console.log(`Saved: ${ks.chooseFileKeystore()}. New keys go to a user-only file. Undo: vinac keystore auto`);
+    } else if (what === 'auto') {
+      ks.clearKeystoreChoice();
+      console.log('New keys go to the system key store again. Keys already stored stay where they are.');
+    } else if (what) fail('use: vinac keystore | vinac keystore file [--yes] | vinac keystore auto');
+    else {
+      try { const k = ks.detectKeystore(); console.log(`Key store: ${k}${ks.keystoreChoice() ? ` (your choice, ${ks.choiceFile()})` : ''}`); } catch (e) { console.log(e.message); }
+    }
   } else if (command === 'stop') {
     console.log((await stopDaemon({ home,force:!!opt['force-recovery'],expectedInstance:opt['recover-instance'] })).message);
   } else if (command === 'hook') {
@@ -334,6 +356,7 @@ Usage: vinac <command>        (or: node connector/bin/vinac.mjs <command>)
               --csv exports; --check-report FILE checks a signed report from the page)
   run         run --secret NAME -- COMMAND  runs a program with a secret in its environment, after you approve on the page
   join        join <invite>  pairs with the device whose person made that invite (Pair a device > Invite a device)
+  keystore    where keys are kept;  keystore file  keeps them in a user-only file (Linux without a keyring);  keystore auto  undoes it
 Options: --home DIR  --port N  --name NAME`);
   }
 } catch (e) {

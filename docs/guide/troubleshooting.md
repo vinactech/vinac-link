@@ -32,8 +32,14 @@ Bluetooth speakers and microphone noise suppression are the usual cause: see
 [Sound and speakers](sound.md).
 
 **"Key store" errors**
-VINAC Link refuses to keep keys in a plain file. macOS: allow Keychain access. Linux: install
-`libsecret-tools` and run a keyring. Windows: DPAPI needs a normal user session.
+VINAC Link never falls back to a plain file on its own. macOS: allow Keychain access. Linux: install
+`secret-tool` (`libsecret-tools` on Debian/Ubuntu, `libsecret` on Fedora and Arch) and run a keyring, or, with
+no keyring, choose a file only your account can read: `vinac keystore file` (`vinac keystore auto` undoes
+it; keys already stored stay where they are). Windows: DPAPI needs a normal user session.
+
+**Linux: nothing happens when I start it from the app menu**
+It shows a message when it can't start (if your desktop has zenity, kdialog or notify-send).
+Otherwise run `vinac start` in a terminal to see why; usually it is the key store above.
 
 **I updated and it still behaves the old way**
 `vinac stop`; the new version starts with the next command or agent session. On macOS, opening the

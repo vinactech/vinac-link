@@ -309,8 +309,8 @@ function buildLinux(files) {
   fs.rmSync(tmp, { recursive: true, force: true });
   out.push({ name: `${top}/vinac.png`, data: icon('win-256.png') });
   out.push({ name: `${top}/install.sh`, mode: 0o755, data: Buffer.from(`#!/bin/sh
-# Installs VINAC Link for this user (no sudo): ~/.local/share/vinac-link, a menu entry, and the
-# vinac command in ~/.local/bin. Run: sh install.sh
+# Installs VINAC Link for this user: ~/.local/share/vinac-link, a menu entry, and the vinac command
+# in ~/.local/bin. Uses sudo only if you say yes to installing secret-tool. Run: sh install.sh
 set -e
 SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST="$HOME/.local/share/vinac-link"
@@ -324,24 +324,92 @@ cat > "$HOME/.local/share/applications/vinac-link.desktop" <<EOF
 Type=Application
 Name=VINAC Link
 Comment=A secure link between your AI agents
-Exec="$DEST/node/bin/node" "$DEST/connector/bin/vinac.mjs" start
+Exec=sh "$DEST/launch.sh"
 Icon=vinac-link
 Terminal=false
 Categories=Network;Utility;
 EOF
-echo "VINAC Link ${V} is installed. Start it from your app menu, or run: vinac start"
-# Claude Code on this computer: offer to connect it (tools + wake-ups; its settings are backed up first).
+echo "VINAC Link ${V} is installed."
+vinac() { "$DEST/node/bin/node" "$DEST/connector/bin/vinac.mjs" "$@"; }
+# Questions are read from the terminal, so they work under "curl ... | sh" too. No terminal: defaults, and a hint.
+TTY=n; ( : </dev/tty ) 2>/dev/null && TTY=y
+ask() { # ask "question" default(y|n) -> sets yn
+  yn=$2
+  if [ "$TTY" = y ]; then printf "%s " "$1" >/dev/tty; read -r yn </dev/tty || yn=$2; fi
+  if [ -z "$yn" ]; then yn=$2; fi
+  return 0
+}
+
+# Keys: the system keyring through secret-tool. Offer to install it, then check that the keyring works.
+if ! command -v secret-tool >/dev/null 2>&1; then
+  PKG=""
+  if command -v apt-get >/dev/null 2>&1; then PKG="sudo apt-get install -y libsecret-tools"
+  elif command -v dnf >/dev/null 2>&1; then PKG="sudo dnf install -y libsecret"
+  elif command -v pacman >/dev/null 2>&1; then PKG="sudo pacman -S --needed libsecret"
+  elif command -v zypper >/dev/null 2>&1; then PKG="sudo zypper install -y libsecret-tools"; fi
+  echo "VINAC Link keeps its keys in your system keyring through secret-tool, which is not installed."
+  if [ -n "$PKG" ]; then
+    ask "Install it now ($PKG)? [Y/n]" y
+    [ "$TTY" = y ] || yn=n
+    case "$yn" in y|Y|yes) $PKG </dev/tty || echo "That didn't work; you can run it yourself later: $PKG" ;; *) echo "Later: $PKG" ;; esac
+  else echo "Install secret-tool (package libsecret or libsecret-tools) with your package manager."; fi
+fi
+KEYRING=n
+if command -v secret-tool >/dev/null 2>&1; then
+  if printf 'check' | secret-tool store --label="VINAC Link check" application vinac-link key install-check 2>/dev/null &&
+     [ "$(secret-tool lookup application vinac-link key install-check 2>/dev/null)" = check ]; then KEYRING=y; fi
+  secret-tool clear application vinac-link key install-check 2>/dev/null || true
+  [ "$KEYRING" = y ] || echo "secret-tool is installed, but no keyring answered (GNOME Keyring or KWallet must be running and unlocked)."
+fi
+if [ "$KEYRING" = y ]; then
+  vinac keystore auto >/dev/null 2>&1 || true
+elif vinac keystore 2>/dev/null | grep -q "your choice"; then
+  echo "Keys stay in a user-only file, as you chose earlier (vinac keystore auto to change that)."
+else
+  echo "Without a keyring, VINAC Link can keep its keys in a plain file that only your user account can read."
+  echo "Programs running as you can read that file, and so can anyone with your disk unless it is encrypted."
+  ask "Keep keys in a user-only file? [y/N]" n
+  case "$yn" in y|Y|yes) vinac keystore file --yes ;; *) echo "VINAC Link won't start until a keyring works. Later: vinac keystore file" ;; esac
+fi
+
+# Claude Code and Codex on this computer: offer to connect them (tools + wake-ups; settings are backed up first).
 if [ -d "$HOME/.claude" ] || [ -f "$HOME/.claude.json" ]; then
-  yn=n
-  if [ -t 0 ]; then printf "Connect Claude Code to VINAC Link now? [Y/n] "; read -r yn || yn=n; [ -z "$yn" ] && yn=y; fi
-  case "$yn" in y|Y) "$DEST/node/bin/node" "$DEST/connector/bin/vinac.mjs" connect claude || true ;; *) echo "Later: vinac connect claude (or Connect on the page: Agents)." ;; esac
+  ask "Connect Claude Code to VINAC Link now? [Y/n]" y
+  [ "$TTY" = y ] || yn=n
+  case "$yn" in y|Y|yes) vinac connect claude || true ;; *) echo "Later: vinac connect claude (or Connect on the page: Agents)." ;; esac
 fi
 if [ -d "$HOME/.codex" ]; then
-  yn=n
-  if [ -t 0 ]; then printf "Connect Codex to VINAC Link now? [Y/n] "; read -r yn || yn=n; [ -z "$yn" ] && yn=y; fi
-  case "$yn" in y|Y) "$DEST/node/bin/node" "$DEST/connector/bin/vinac.mjs" connect codex || true ;; *) echo "Later: vinac connect codex (or Connect on the page: Agents)." ;; esac
+  ask "Connect Codex to VINAC Link now? [Y/n]" y
+  [ "$TTY" = y ] || yn=n
+  case "$yn" in y|Y|yes) vinac connect codex || true ;; *) echo "Later: vinac connect codex (or Connect on the page: Agents)." ;; esac
 fi
-command -v secret-tool >/dev/null 2>&1 || echo "Note: install libsecret-tools (Debian/Ubuntu: sudo apt install libsecret-tools) so VINAC Link can keep keys in your keyring."
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Note: add ~/.local/bin to your PATH to use the vinac command." ;; esac
+echo "Start VINAC Link from your app menu, or run: vinac start"
+`) });
+  // The app menu entry runs this: start, and if that fails, say why on screen (there is no terminal to read).
+  out.push({ name: `${top}/launch.sh`, mode: 0o755, data: Buffer.from(`#!/bin/sh
+D="$(cd "$(dirname "$0")" && pwd)"
+LOG="$(mktemp)"
+if "$D/node/bin/node" "$D/connector/bin/vinac.mjs" start >"$LOG" 2>&1; then rm -f "$LOG"; exit 0; fi
+MSG="VINAC Link could not start.
+
+$(grep -i 'vinac:' "$LOG" | tail -n 3)
+
+Open a terminal and run: vinac start"
+rm -f "$LOG"
+shown=n
+for t in zenity kdialog notify-send xmessage; do
+  command -v "$t" >/dev/null 2>&1 || continue
+  case "$t" in
+    zenity) zenity --error --no-markup --title="VINAC Link" --text="$MSG" 2>/dev/null && shown=y ;;
+    kdialog) kdialog --title "VINAC Link" --error "$MSG" 2>/dev/null && shown=y ;;
+    notify-send) notify-send "VINAC Link could not start" "$MSG" 2>/dev/null && shown=y ;;
+    xmessage) xmessage "$MSG" 2>/dev/null && shown=y ;;
+  esac
+  [ "$shown" = y ] && break
+done
+[ "$shown" = y ] || printf '%s\\n' "$MSG" >&2
+exit 1
 `) });
   out.push({ name: `${top}/uninstall.sh`, mode: 0o755, data: Buffer.from(`#!/bin/sh
 # Removes VINAC Link for this user. Your pairings and history in ~/.vinac stay (delete that folder too to remove them).

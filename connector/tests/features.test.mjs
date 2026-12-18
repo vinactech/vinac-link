@@ -82,6 +82,48 @@ test('Linux: keys go to the system keyring through secret-tool (stdin, never arg
   } finally { for (const k of ['VINAC_SECRET_TOOL', 'FAKE_SECRET_STORE', 'VINAC_KEYSTORE']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
 });
 
+test('0.16.5: a user-only file is used only when the person chose it (Linux without a keyring); never silently', async () => {
+  const path = await import('node:path'); const os = await import('node:os'); const fs = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const ks = await import('../src/keystore.js');
+  const saved = { ...process.env };
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'vinac-cfg-'));
+  const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'vinac.mjs');
+  const cli = (...args) => { try { return { code: 0, out: execFileSync(process.execPath, [bin, 'keystore', ...args], { env: { ...process.env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }; } catch (e) { return { code: e.status, out: `${e.stdout}${e.stderr}` }; } };
+  try {
+    delete process.env.VINAC_KEYSTORE; delete process.env.AGENTLINK_KEYSTORE;
+    process.env.VINAC_CONFIG_DIR = cfg;
+    assert.equal(ks.keystoreChoice(), null);
+    // Without a terminal, "file" needs an explicit --yes.
+    const noYes = cli('file');
+    assert.notEqual(noYes.code, 0); assert.match(noYes.out, /--yes/);
+    assert.equal(fs.existsSync(ks.choiceFile()), false, 'nothing was saved');
+    if (['win32', 'darwin'].includes(process.platform)) {
+      assert.throws(() => ks.chooseFileKeystore(), /own key store/);
+      assert.notEqual(ks.detectKeystore(), 'file', 'Windows and macOS always use the OS key store');
+    } else {
+      process.env.VINAC_SECRET_TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-secret-tool.mjs');
+      assert.equal(ks.detectKeystore(), 'secret-service');
+      assert.equal(cli('file', '--yes').code, 0);
+      assert.equal(ks.keystoreChoice().keystore, 'file');
+      assert.equal(fs.statSync(ks.choiceFile()).mode & 0o777, 0o600);
+      assert.equal(ks.detectKeystore(), 'file', 'the choice wins, also when secret-tool is installed but no keyring answers');
+      assert.match(cli().out, /file \(your choice/);
+      assert.equal(cli('auto').code, 0);
+      assert.equal(ks.detectKeystore(), 'secret-service');
+    }
+    // A forged choice of anything but "file" is ignored.
+    fs.mkdirSync(path.dirname(ks.choiceFile()), { recursive: true });
+    fs.writeFileSync(ks.choiceFile(), JSON.stringify({ keystore: 'secret-service' }));
+    assert.equal(ks.keystoreChoice(), null);
+    assert.match(ks.NO_KEYSTORE, /vinac keystore file/);
+  } finally {
+    for (const k of ['VINAC_KEYSTORE', 'AGENTLINK_KEYSTORE', 'VINAC_CONFIG_DIR', 'VINAC_SECRET_TOOL']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
 test('plain text: deliver by default; per device the person can hold it for approval or block it', { timeout: 30_000 }, async () => {
   const { A, B, C, stop } = await pairedTrio();
   try {

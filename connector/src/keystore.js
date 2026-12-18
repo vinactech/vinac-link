@@ -2,16 +2,41 @@
 //   Windows: DPAPI (CurrentUser) — only this Windows account can unwrap it.
 //   macOS:   the login Keychain.
 //   Linux:   the Secret Service keyring (GNOME Keyring, KWallet...) via `secret-tool`.
-// There is no silent fallback. A plain user-only file ("file") is used only
-// when the key store is set to "file" on purpose (tests, development).
+// There is no silent fallback. A plain user-only file ("file") is used only when it was chosen on
+// purpose: VINAC_KEYSTORE=file (tests, development), or on Linux with no working keyring, the
+// person's own choice (`vinac keystore file`, or the installer's question), saved in
+// ~/.config/vinac-link/keystore.json.
 // Note: these stores release keys to any program running as the same user;
 // they protect against other accounts and copied files, not same-user code.
 // Secrets go to helper programs through stdin, never on the command line.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { env } from './env.js';
 
 const KINDS = new Set(['dpapi', 'keychain', 'secret-service', 'file']);
 const envKeystore = () => env('KEYSTORE');
+
+// The person's choice on Linux (and other Unix systems without an OS key store).
+const CHOICE_OK = () => !['win32', 'darwin'].includes(process.platform);
+export const choiceFile = () => path.join(env('CONFIG_DIR') || process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'vinac-link', 'keystore.json');
+/** The saved choice ({ keystore: 'file', chosenAt }) or null. Only "file" can be chosen this way. */
+export function keystoreChoice() {
+  if (!CHOICE_OK()) return null;
+  try { const j = JSON.parse(fs.readFileSync(choiceFile(), 'utf8')); return j && j.keystore === 'file' ? j : null; } catch { return null; }
+}
+/** Saves the person's choice to keep keys in a plain user-only file. */
+export function chooseFileKeystore() {
+  if (!CHOICE_OK()) throw new Error('This system has its own key store; a file is not needed.');
+  const f = choiceFile();
+  fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(f, JSON.stringify({ keystore: 'file', chosenAt: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600 });
+  return f;
+}
+/** Forgets the choice: new keys go to the keyring again (keys already stored stay where they are). */
+export function clearKeystoreChoice() { fs.rmSync(choiceFile(), { force: true }); }
+export const NO_KEYSTORE = 'No key store found. Install secret-tool (Debian/Ubuntu: sudo apt install libsecret-tools; Fedora, Arch: the libsecret package) with a running keyring (GNOME Keyring or KWallet), or run "vinac keystore file" to keep keys in a file only you can read.';
 
 // `secret-tool` (libsecret). VINAC_SECRET_TOOL may name a Node script that acts like it (tests only).
 const secretTool = (args, opts) => (env('SECRET_TOOL')
@@ -30,11 +55,13 @@ export function detectKeystore() {
   }
   if (process.platform === 'win32') return 'dpapi';
   if (process.platform === 'darwin') return 'keychain';
+  // A choice the person made wins: it is made when the keyring doesn't work, even with secret-tool present.
+  if (keystoreChoice()) return 'file';
   if (process.platform === 'linux') {
     if (hasSecretTool()) return 'secret-service';
-    throw new Error('No key store found. Install libsecret-tools (Debian/Ubuntu: sudo apt install libsecret-tools) with a running keyring (GNOME Keyring or KWallet), or set VINAC_KEYSTORE=file to accept a plain user-only file.');
+    throw new Error(NO_KEYSTORE);
   }
-  throw new Error('No OS key store on this platform. Set VINAC_KEYSTORE=file to accept a plain user-only file.');
+  throw new Error('No OS key store on this platform. Run "vinac keystore file" to keep keys in a file only you can read.');
 }
 
 /** True when keys are only in a plain file (development/test mode). */

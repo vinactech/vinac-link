@@ -19,8 +19,10 @@ On first start your OS may ask:
 - **Windows:** allow Node.js on *private* networks (the other computer connects on port 47800).
 - **macOS:** allow Keychain access (VINAC Link keeps its keys there), and allow incoming connections.
   The first time, open the `.command` files with right-click → Open.
-- **Linux:** a keyring must be running (GNOME Keyring or KWallet) with `secret-tool` installed
-  (`sudo apt install libsecret-tools`).
+- **Linux:** VINAC Link keeps keys in your keyring (GNOME Keyring or KWallet) through `secret-tool`;
+  the installer offers to install it (`sudo apt install libsecret-tools` on Debian/Ubuntu). With no
+  keyring (a server, a minimal desktop), you can choose a file only your account can read instead:
+  `vinac keystore file`.
 
 ## 2. Pair them
 

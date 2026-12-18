@@ -290,7 +290,7 @@ export class Daemon {
     const ownProof=ownInstanceProof(this.store.home);
     this.store.saveDaemonInfo({ pid: process.pid, port: this.port, uiPort: this.uiPort, address: this.address, version: APP_VERSION, ...(ownProof?{instance:{start:ownProof.start,exe:ownProof.exe,uid:ownProof.uid}}:{}) });
     this.log(`device "${this.me.name}" ${this.me.fpText} (${this.me.keystore}) · network ${this.address}:${this.port} · page ${this.uiUrl}`);
-    if (this.me.keystore === 'file') this.log('WARNING: development mode, keys are in a plain file (VINAC_KEYSTORE=file).');
+    if (this.me.keystore === 'file') this.log('WARNING: keys are in a plain user-only file, not an OS key store ("vinac keystore file" or VINAC_KEYSTORE=file).');
     // The relay reconnects at start only if the person turned it on earlier (and the computer is still linked).
     if (this.relayOn() && this.cloud.account()?.device) this.startRelay();
     this.startTouch();

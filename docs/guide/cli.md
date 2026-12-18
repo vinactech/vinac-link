@@ -10,6 +10,7 @@ folder (`./vinac` on macOS and Linux), or `node connector/bin/vinac.mjs <command
 | `doctor` | Checks Node, the key store, the service, paired devices and anything waiting. Changes nothing. `--json` for scripts. |
 | `status` | This device, pairing in progress, unread messages (JSON). |
 | `open` | Opens the page. |
+| `keystore` | Shows where keys are kept. `keystore file` (Linux without a working keyring) keeps new keys in a file only your account can read, after you confirm (`--yes` in scripts); `keystore auto` goes back to the keyring. Keys already stored stay where they are. |
 | `stop` | Stops the background service (do this after updating). On macOS it only stops a service it has verified as this profile's VINAC Link; if that one doesn't stop, `--force-recovery` is a separate, explicit choice. |
 | `diagnose-startup` | macOS installer only. Read-only: reports which process holds the two ports, whether it is verified as this profile's VINAC Link, and its version. `--sample` adds a short stack sample of a stuck service. Changes nothing. |
 | `daemon` | Runs the service in this terminal (`--name "My PC"`, `--open`, `--host IP` to advertise a specific address). |
@@ -46,7 +47,7 @@ later.
 |---|---|
 | `VINAC_HOME` | where identity, pairings and history live |
 | `VINAC_PORT` | network port (the page uses port + 1) |
-| `VINAC_KEYSTORE` | `dpapi`, `keychain`, `secret-service`; `file` only for tests |
+| `VINAC_KEYSTORE` | `dpapi`, `keychain`, `secret-service`, or `file` (tests; on Linux without a keyring prefer `vinac keystore file`) |
 | `VINAC_LAN_HOST` | address to listen on (default all) |
 | `VINAC_NO_BROWSER` | don't open browsers |
 | `VINAC_INPROCESS` | run the service inside the MCP process instead of in the background |

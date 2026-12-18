@@ -60,7 +60,7 @@ const MAX_REPLAY = 50_000;
 export class Store {
   constructor(home = defaultHome()) {
     this.home = home;
-    fs.mkdirSync(home, { recursive: true });
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 }); // a new home folder: only this user (umask permitting)
     this.historyKeyCache = null;
   }
   file(name) { return path.join(this.home, name); }
@@ -83,7 +83,7 @@ export class Store {
     const publicRaw = fromB64u(rec.publicKey);
     if (!publicFromPrivate(privateKey).equals(publicRaw)) throw new Error('Identity key does not match its public key');
     const fp = fingerprint(publicRaw);
-    const keystoreNote = rec.keystore === 'file' ? 'Development mode: keys are in a plain user-only file, not an OS key store.' : null;
+    const keystoreNote = rec.keystore === 'file' ? 'Keys are in a plain file only this user account can read, not an OS key store (chosen with "vinac keystore file" or VINAC_KEYSTORE=file).' : null;
     return { name: rec.name, privateKey, publicRaw, fp, fpText: formatFingerprint(fp), keystore: rec.keystore, keystoreNote };
   }
 
