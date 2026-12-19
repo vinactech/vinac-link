@@ -85,7 +85,11 @@ export class Phones {
     return { id: ph.id, name: ph.name };
   }
 
-  /** A key the phone sent by sound: { phone, name, value (Buffer; zero it after use) }. */
+  /**
+   * A key the phone sent by sound: { phone, name, value (Buffer; zero it after use), commit }.
+   * Call commit() once the key is saved: it moves the counter on, so the same sound is then refused.
+   * Until then the phone can play it again (a full or locked store must not use the sound up).
+   */
   open(bytes) {
     const f = parseSecretFrame(bytes);
     if (!f) throw httpError(400, 'That did not sound like a complete phone secret. Try again.');
@@ -108,11 +112,15 @@ export class Phones {
     const name = zero > 0 ? plain.subarray(0, zero).toString('utf8') : '';
     const value = zero > 0 ? plain.subarray(zero + 1) : Buffer.alloc(0);
     if (!NAME_PATTERN.test(name) || !value.length || value.length > 200) { plain.fill(0); throw httpError(400, 'Malformed key from the phone.'); }
-    ph.counter = f.counter; ph.lastUsedAt = new Date().toISOString();
-    this.store.savePhones(list);
     const out = Buffer.from(value);
     plain.fill(0);
-    return { phone: { id: ph.id, name: ph.name }, name, value: out };
+    const commit = () => {
+      const now = this.list(), p = now.find(x => x.id === id);
+      if (!p || f.counter <= (p.counter || 0)) return;
+      p.counter = f.counter; p.lastUsedAt = new Date().toISOString();
+      this.store.savePhones(now);
+    };
+    return { phone: { id: ph.id, name: ph.name }, name, value: out, commit };
   }
 
   /**

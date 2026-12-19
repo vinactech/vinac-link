@@ -59,7 +59,7 @@ test('phone vault: pair a phone with the QR link and its sound, compare 6 digits
     const c = phone.computer;
     const s1 = await sealForComputer(c, 'STRIPE_TEST_KEY', VALUE); c.counter = s1.counter;
     assert.equal((await ui(A, 'POST', '/ui/secret/heard', { hex: toHex(s1.frame) })).status, 409, 'not listening: refused');
-    await ui(A, 'POST', '/ui/secret/receive', { on: true });
+    await ui(A, 'POST', '/ui/secret/receive', { on: true, via: 'sound' });
     const got = await ui(A, 'POST', '/ui/secret/heard', { hex: toHex(s1.frame) });
     assert.equal(got.status, 200, JSON.stringify(got.body));
     assert.equal(got.body.from.name, 'Art\'s iPhone');

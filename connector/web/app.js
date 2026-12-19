@@ -880,8 +880,7 @@ function renderPhones() {
   if (confirmNow) {
     $('phoneName').textContent = pp.phoneName; $('phoneCode').textContent = pp.code;
     $('phoneStatus').textContent = 'Heard the phone.';
-  } else if (listenMode !== 'phone' && !listening) {
-    $('phoneStatus').textContent = 'Listening for the phone…';
+  } else if (listenMode !== 'phone' && !listening && phoneMicBlocked !== pp.link) {
     startListening('phone');
   }
 }
@@ -2746,7 +2745,12 @@ $('pairBackBtn').onclick = () => {
 
 const engine = new AudioEngine({ onPcm: pcm => pushPcm(pcm) });
 let playing = false, listening = false, micBlocked = false, chunks = [], samples = 0, decodeTimer = null, meterTimer = null;
-let listenMode = null; // 'pair' (beacon) or 'secret'
+let listenMode = null; // 'pair' (beacon), 'secret' or 'phone'
+// 0.16.6: every start of the microphone has a number; Stop (or a newer start) makes it stale, so nothing that
+// answers late (the permission, a timer, a decode) turns listening back on.
+let listenRun = 0, onFirstSound = null, listenEnd = null, phoneMicBlocked = null;
+const LISTEN_MS = { secret: 3 * 60_000, pair: 10 * 60_000, phone: 10 * 60_000 };
+const MIC_WAIT = 'Getting the microphone ready…';
 
 function syncAudio(p) {
   if (p?.state === 'announcing' && !p.quiet && !playing) playLoop(p.beaconHex);
@@ -2771,36 +2775,72 @@ async function playLoop(hex) {
 
 function pushPcm(pcm) {
   if (!listening) return;
+  if (onFirstSound) { onFirstSound(true); onFirstSound = null; }
   chunks.push(pcm); samples += pcm.length;
   // A beacon is ~6 s; the longest secret is ~35 s of sound, so keep 45 s for secrets.
   const max = (engine.sampleRate || 48000) * (listenMode === 'secret' ? 45 : 20);
   while (samples > max && chunks.length > 1) samples -= chunks.shift().length;
 }
 
+/** The time limit on this page: the microphone goes off by itself even if VINAC Link stopped answering. */
+function limitListening(mode, run) {
+  clearTimeout(listenEnd);
+  listenEnd = setTimeout(() => {
+    if (run !== listenRun) return;
+    stopListening();
+    if (mode === 'secret') { endReceive(); secretFinish('bad', 'Stopped listening after 3 minutes. Press Receive… to try again.'); }
+  }, LISTEN_MS[mode]);
+}
+
+/** Turns the microphone on. True once sound really arrives from it; false if it was stopped or blocked. */
 async function startListening(mode) {
+  if (listening) stopListening();
+  const run = ++listenRun;
   listening = true; listenMode = mode; chunks = []; samples = 0;
+  if (mode === 'pair') $('listenText').textContent = MIC_WAIT;
+  if (mode === 'phone') $('phoneStatus').textContent = MIC_WAIT;
+  const firstSound = new Promise(r => { onFirstSound = r; });
+  limitListening(mode, run);
   try {
     await engine.startReceiver();
+    if (run !== listenRun) return false;
     fillSpeakers();
+    if (!await Promise.race([firstSound, new Promise(r => setTimeout(r, 5000, false))])) throw new Error('No sound from the microphone.');
+    if (run !== listenRun) return false;
   } catch (e) {
-    listening = false; listenMode = null;
+    if (run !== listenRun) return false; // stopped meanwhile: nothing to report
+    stopListening();
+    return micFailed(mode), false;
+  }
+  limitListening(mode, run); // the full time counts from here
+  if (mode === 'pair') $('listenText').textContent = 'Waiting for the pairing sound…';
+  if (mode === 'phone') $('phoneStatus').textContent = 'Listening for the phone…';
+  decodeTimer = setInterval(tryDecode, mode === 'secret' ? 1000 : 600);
+  meterTimer = setInterval(drawMeter, 120);
+  return true;
+}
+
+function micFailed(mode) {
     if (mode === 'secret') { secretFinish('bad', 'The microphone is blocked. Allow it for this page and try again, or ask the sender to use Wi-Fi.'); return; }
-    if (mode === 'phone') { $('phoneStatus').textContent = 'The microphone is blocked. Allow it for this page (it hears the phone\'s pairing sound), then press Cancel and Pair a phone again.'; return; }
+    if (mode === 'phone') { phoneMicBlocked = state?.phonePairing?.link || null; $('phoneStatus').textContent = 'The microphone is blocked. Allow it for this page (it hears the phone\'s pairing sound), then press Cancel and Pair a phone again.'; return; }
     micBlocked = true;
     toast('Microphone blocked. Allow it for this page, or use the code instead.');
     $('listenText').textContent = 'Microphone not available. Use the code below.';
-    return;
-  }
-  if (mode === 'pair') $('listenText').textContent = 'Waiting for the pairing sound…';
-  decodeTimer = setInterval(tryDecode, mode === 'secret' ? 1000 : 600);
-  meterTimer = setInterval(drawMeter, 120);
 }
 
 function stopListening() {
+  listenRun++; onFirstSound = null; clearTimeout(listenEnd);
   listening = false; listenMode = null;
   clearInterval(decodeTimer); clearInterval(meterTimer);
   engine.stopReceiver(); chunks = []; samples = 0;
 }
+
+// Leaving or closing the page turns the microphone off and closes Receive.
+addEventListener('pagehide', () => {
+  const secret = listenMode === 'secret' || !!receiveId;
+  stopListening();
+  if (secret) { endReceive(true); secretFinish('bad', 'Stopped listening.'); }
+});
 
 let decoding = false, lastDecode = null;
 // For troubleshooting from the browser console: what the listener is doing right now.
@@ -2808,6 +2848,7 @@ window.vinacListener = () => ({ listening, listenMode, bufferedSeconds: +(sample
 async function tryDecode() {
   if (decoding || !samples) return;
   decoding = true;
+  const run = listenRun;
   try {
     const pcm = new Float32Array(samples); let o = 0;
     for (const c of chunks) { pcm.set(c, o); o += c.length; }
@@ -2822,14 +2863,15 @@ async function tryDecode() {
       if (r.fecFailed) { $('phoneStatus').textContent = 'Heard the phone, but the sound was damaged. Play it again, a little closer…'; return; }
       try {
         const got = await api('POST', '/ui/phone/heard', { hex: toHex(r.frameBytes) });
+        if (run !== listenRun) return;
         stopListening();
         Object.assign(state, got); renderPhones();
-      } catch (e) { $('phoneStatus').textContent = `${e.message} Still listening…`; }
+      } catch (e) { if (run === listenRun) $('phoneStatus').textContent = `${e.message} Still listening…`; }
       return;
     }
     const r = decodeFskFrameV2(pcm, secret
       ? { sampleRate: sr, rawBps: BEACON_BPS, tones: BEACON_TONES, minLength: Math.min(SECRET_MIN_BYTES, PHONE_SECRET_MIN), maxLength: SECRET_MAX_BYTES, accept: b => secretFrameLooksValid(b) || !!parseSecretFrame(b) }
-      : { sampleRate: sr, rawBps: BEACON_BPS, tones: BEACON_TONES, minLength: BEACON_BYTES, maxLength: BEACON_BYTES, accept: b => decodeBeacon(b).ok });
+      : { sampleRate: sr, rawBps: BEACON_BPS, tones: BEACON_TONES, minLength: BEACON_BYTES, maxLength: BEACON_BYTES, accept: b => { const d = decodeBeacon(b); return d.ok && !d.invite; } }); // invites are never played
     lastDecode = { at: Date.now(), seconds: +(pcm.length / sr).toFixed(1), result: r ? (r.ok ? (r.fecFailed ? 'damaged' : 'ok') : r.reason) : 'no training' };
     if (!r?.ok) return;
     const keep = pcm.slice(Math.min(pcm.length, r.endSample));
@@ -2845,17 +2887,19 @@ async function tryDecode() {
 async function heardSecret(r) {
   if (r.fecFailed) { $('secretStatus').textContent = 'Heard a secret, but it was too damaged. Waiting for the next round…'; return; }
   $('secretStatus').textContent = 'Heard it. Unlocking…';
+  const run = listenRun;
   try {
     const got = await api('POST', '/ui/secret/heard', { hex: toHex(r.frameBytes) });
+    if (run !== listenRun) { toast(`Received ${got.name} from ${got.from.name}.`); refresh.once(); return; } // Stop came while it was being saved
     stopListening();
-    api('POST', '/ui/secret/receive', { on: false }).catch(() => {}); // close the receive window again
+    endReceive(); // close the receive window again
     const where = KEYSTORE_SHORT[got.keystore] ? ` and stored it in ${KEYSTORE_SHORT[got.keystore] === 'Keychain' ? 'the Keychain' : KEYSTORE_SHORT[got.keystore]}` : '';
     secretFinish('ok', got.duplicate ? `${got.name} from ${got.from.name} was already received.`
       : got.pending ? `Received a new ${got.name} from ${got.from.name}. Open Secrets and approve it to replace the current one.`
       : `Received ${got.name} from ${got.from.name}${where}. VINAC Link's agent tools show its name, never its value.`, true);
     refresh.once();
   } catch (e) {
-    $('secretStatus').textContent = `${e.message} Still listening…`;
+    if (run === listenRun) $('secretStatus').textContent = `${e.message} Still listening…`;
   }
 }
 
@@ -2895,6 +2939,42 @@ $('secretSpeaker').onchange = () => { $('speaker').value = $('secretSpeaker').va
 
 let secretRun = null; // { stop } while sending or listening
 const ROUNDS = 5;
+// The other device listens for 3 minutes: long keys get fewer rounds, so none plays to a closed microphone.
+const roundsFor = seconds => Math.max(1, Math.min(ROUNDS, Math.floor(165 / (seconds + 2.4))));
+
+// Receive: opened on this device for one way (sound or network), closed by the same id.
+let receiveId = null;
+async function beginReceive(via) {
+  const id = receiveId = toHex(crypto.getRandomValues(new Uint8Array(8)));
+  try { await api('POST', '/ui/secret/receive', { on: true, via, id }); }
+  catch (e) { if (receiveId === id) receiveId = null; throw e; }
+  if (receiveId !== id) { api('POST', '/ui/secret/receive', { on: false, id }).catch(() => {}); return false; } // closed while it opened
+  refresh.once();
+  return true;
+}
+function endReceive(leaving = false) {
+  if (!receiveId) return;
+  const id = receiveId; receiveId = null;
+  if (leaving) fetch('/ui/secret/receive', { method: 'POST', keepalive: true, headers: { 'x-ui-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ on: false, id }) }).catch(() => {});
+  else api('POST', '/ui/secret/receive', { on: false, id }).catch(() => {});
+}
+
+/** Receive by sound: the microphone first, then the permission to accept, and only then "press Send". */
+async function receiveBySound(via) {
+  if (!await startListening('secret')) return;
+  const run = listenRun;
+  try { if (!await beginReceive('sound') || run !== listenRun) return; }
+  catch (e) { if (run === listenRun) { stopListening(); secretFinish('bad', e.message); } return; }
+  $('secretMeter').hidden = false;
+  $('secretStatus').textContent = via === 'phone' ? 'Ready: listening for 3 minutes. Now press Send on the phone, close to this computer.'
+    : 'Ready: listening for 3 minutes. Now press Send on the other computer and choose Sound.';
+}
+async function receiveByNetwork(run) {
+  try { if (!await beginReceive('network')) return; }
+  catch (e) { if (secretRun === run) secretFinish('bad', e.message); return; }
+  const id = receiveId;
+  setTimeout(() => { if (receiveId === id && secretRun === run) { endReceive(); secretFinish('bad', 'The 3 minutes are over. Press Receive… to try again.'); } }, LISTEN_MS.secret);
+}
 
 function secretAirtimeGuess(nameLen, valueLen) {
   const bytes = 21 + 16 + 1 + nameLen + 8 + 4 + valueLen + 2;
@@ -2943,6 +3023,7 @@ function openSecretModal(mode, { item = null, fromConversation = false, name = '
   if (sending && fromConversation && !peerById(selected)?.canMessage) return toast('Pair this device again before sending it secrets.');
   if (secretRun) secretRun.stop = true;
   if (listenMode === 'secret') stopListening();
+  endReceive();
   secretMode = mode; storedItem = item;
   secretRun = null;
   $('secretModal').hidden = false;
@@ -2971,13 +3052,11 @@ function openSecretModal(mode, { item = null, fromConversation = false, name = '
     showSecretBody('secretProgress');
     const sound = via !== 'network';
     $('secretTitle').textContent = via === 'phone' ? 'Receive from your phone' : sound ? 'Receive by sound' : 'Receive over the network';
-    $('secretMeter').hidden = !sound;
-    $('secretStatus').textContent = via === 'phone' ? 'Listening for 3 minutes… Now press Send on the phone, close to this computer, volume up.'
-      : sound ? 'Listening for 3 minutes… Now press Send on the other computer and choose Sound.'
+    $('secretMeter').hidden = true;
+    $('secretStatus').textContent = sound ? MIC_WAIT
       : 'Waiting 3 minutes for a key from a paired computer. Send it there now; it is accepted here without asking.';
     secretRun = { stop: false };
-    api('POST', '/ui/secret/receive', { on: true }).then(() => refresh.once()).catch(e => toast(e.message));
-    if (sound) startListening('secret');
+    if (sound) receiveBySound(via); else receiveByNetwork(secretRun);
     return;
   }
   showSecretBody('secretForm');
@@ -3065,7 +3144,7 @@ function secretFinish(kind, message, done = true) {
 function closeSecretModal() {
   if (secretRun) secretRun.stop = true;
   if (listenMode === 'secret') stopListening();
-  if (state?.receiving) api('POST', '/ui/secret/receive', { on: false }).catch(() => {});
+  endReceive();
   $('secretValue').value = '';
   $('secretModal').hidden = true;
 }
@@ -3086,7 +3165,8 @@ $('secretSearch').addEventListener('input', () => renderSecrets(true));
 $('secretClose').onclick = closeSecretModal;
 $('secretDone').onclick = closeSecretModal;
 $('secretStop').onclick = () => {
-  if (listenMode === 'secret') { stopListening(); api('POST', '/ui/secret/receive', { on: false }).catch(() => {}); secretFinish('bad', 'Stopped listening.'); return; }
+  if (listenMode === 'secret') { stopListening(); endReceive(); secretFinish('bad', 'Stopped listening.'); return; }
+  if (receiveId) { endReceive(); secretFinish('bad', 'Stopped.'); return; }
   if (secretRun) { secretRun.stop = true; $('secretStatus').textContent = 'Stopping after this round…'; }
 };
 $('secretShow').onclick = () => {
@@ -3139,14 +3219,15 @@ $('secretForm').onsubmit = async e => {
   try {
     await useSpeaker($('secretSpeaker').value);
     playing = true;
-    for (let round = 1; round <= ROUNDS && !run.stop; round++) {
-      $('secretStatus').textContent = `Playing ${name} for ${peer.name}: round ${round} of ${ROUNDS} (about ${Math.round(sealed.seconds)} s)…`;
+    const rounds = roundsFor(sealed.seconds);
+    for (let round = 1; round <= rounds && !run.stop; round++) {
+      $('secretStatus').textContent = `Playing ${name} for ${peer.name}: round ${round} of ${rounds} (about ${Math.round(sealed.seconds)} s)…`;
       await engine.playFrame(fromHex(sealed.hex), { rawBps: BEACON_BPS, tones: BEACON_TONES, fec: SECRET_FEC, amplitude: 0.28 });
       for (let i = 0; i < 6 && !run.stop; i++) { if (await acked()) break; await new Promise(r => setTimeout(r, 400)); }
       if (await acked()) return secretFinish('ok', `${peer.name} received ${name} and stored it in its key store.`), refresh.once();
     }
     if (run.stop) return secretFinish('bad', 'Stopped.');
-    secretFinish('bad', `Played ${ROUNDS} times with no confirmation. If ${peer.name} shows "Received", it worked (the confirmation travels over the network). Otherwise move the devices closer, check the speaker, or send by Wi-Fi.`);
+    secretFinish('bad', `Played ${rounds} times with no confirmation. If ${peer.name} shows "Received", it worked (the confirmation travels over the network). Otherwise move the devices closer, check the speaker, or send by Wi-Fi.`);
   } catch (err) { secretFinish('bad', `Could not play the sound: ${err.message}`); }
   finally { playing = false; }
 };

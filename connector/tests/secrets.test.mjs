@@ -6,7 +6,7 @@ import { BEACON_TONES, BEACON_BPS, fromHex, toHex, crc16 } from '../web/beacon.j
 import { SECRET_FEC, SECRET_MIN_BYTES, SECRET_MAX_BYTES, secretFrameLooksValid } from '../web/secret-frame.js';
 
 const TOKEN = 'sk-test-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGH'; // fake, 51 chars
-const receive = d => ui(d, 'POST', '/ui/secret/receive', { on: true });
+const receive = (d, via = 'network') => ui(d, 'POST', '/ui/secret/receive', { on: true, via });
 const secretsOf = async d => (await state(d)).secrets;
 
 // Synthesized room: delay, one echo, noise (same model as the beacon test).
@@ -36,7 +36,7 @@ test('a secret travels by (synthesized) sound, lands in the key store, and agent
     assert.equal(Buffer.from(frame).indexOf('OPENAI'), -1, '…nor name');
     for (const noise of [0.002, 0.04]) assert.deepEqual(Buffer.from(throughRoom(frame, noise)), Buffer.from(frame));
 
-    await receive(B);
+    await receive(B, 'sound');
     const heard = await ui(B, 'POST', '/ui/secret/heard', { hex: toHex(throughRoom(frame, 0.02)) });
     assert.equal(heard.status, 200, JSON.stringify(heard.body));
     assert.equal(heard.body.name, 'OPENAI_API_KEY');
@@ -170,7 +170,7 @@ test('replayed, tampered, garbled, stale and wrong-device secrets are refused', 
   const A = await startDevice('a'), B = await startDevice('b'), C = await startDevice('c');
   try {
     await pair(A, B); await pair(A, C);
-    await receive(B); await receive(C);
+    await receive(B, 'sound'); await receive(C, 'sound');
     const hex = (await ui(A, 'POST', '/ui/secret/seal', { to: 'b', name: 'GITHUB_TOKEN', value: 'ghp_fake_123' })).body.hex;
     assert.equal((await ui(B, 'POST', '/ui/secret/heard', { hex })).body.duplicate, false);
     assert.equal((await ui(B, 'POST', '/ui/secret/heard', { hex })).body.duplicate, true, 'a replay is recognised and not stored twice');

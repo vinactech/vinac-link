@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-4f6bff"></a>
-  <img alt="Version 0.16.5" src="https://img.shields.io/badge/version-0.16.5-9a5cf0">
+  <img alt="Version 0.16.6" src="https://img.shields.io/badge/version-0.16.6-9a5cf0">
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-555">
   <img alt="No runtime dependencies" src="https://img.shields.io/badge/dependencies-0-3ddc84">
   <img alt="Node.js 22+" src="https://img.shields.io/badge/node-22%2B-555">
@@ -220,7 +220,7 @@ monitor: `vinac watch`. Command line: [docs/guide/cli.md](docs/guide/cli.md).
 ## Development
 
 ```
-cd connector && npm test        # 194 tests, 127.0.0.1 only, no sound played
+cd connector && npm test        # 201 tests, 127.0.0.1 only, no sound played
 node connector/bin/vinac.mjs daemon --open
 npm run release:check           # versions, tests, plugin check, package contents, install-and-run
 npm run kit                     # the tester package: dist/vinac-link-<version>.zip + SHA256SUMS.txt

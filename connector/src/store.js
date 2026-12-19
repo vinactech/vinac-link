@@ -288,6 +288,18 @@ export class Store {
     return true;
   }
 
+  /**
+   * Whether rememberOnce() already has this id. For items that must be saved first and remembered
+   * after; refuses early when the list is full, so nothing is saved that can't be remembered.
+   */
+  remembered(key) {
+    const now = Date.now();
+    const seen = readJson(this.file('replay.json'), {});
+    if (seen[key] && seen[key] >= now) return true;
+    if (Object.values(seen).filter(t => t >= now).length >= MAX_REPLAY) throw Object.assign(new Error('Too many recent items; try again later.'), { status: 429 });
+    return false;
+  }
+
   apiToken() {
     const file = this.file('api-token');
     try { return fs.readFileSync(file, 'utf8').trim(); } catch { /* create below */ }

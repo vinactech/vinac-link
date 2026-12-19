@@ -338,7 +338,7 @@ async function openRoom(c, id) {
 }
 
 // ---- sound -----------------------------------------------------------------------------------
-let chunks = [], samples = 0, listenTimer = null, listenFor = null, decoding = false;
+let chunks = [], samples = 0, listenTimer = null, listenFor = null, decoding = false, listenRun = 0, listenEnd = null;
 const engine = new AudioEngine({ onPcm: pcm => {
   if (!listenFor) return;
   chunks.push(pcm); samples += pcm.length;
@@ -361,9 +361,12 @@ async function play(frame, statusId, label) {
 /** Listens for a HELLO or a key; `statusId` shows progress. Asks for the microphone. */
 async function listen(statusId) {
   stopListening();
+  const run = ++listenRun; // Stop, or a newer start, makes this one stale (0.16.6)
   listenFor = statusId; chunks = []; samples = 0;
-  try { await engine.startReceiver(); }
-  catch { listenFor = null; status(statusId, 'The microphone is blocked. Allow it for this page, or use a code instead.', 'bad'); return; }
+  status(statusId, 'Getting the microphone ready…');
+  listenEnd = setTimeout(() => { if (run === listenRun) { stopListening(); status(statusId, 'Stopped listening after 3 minutes. Press Listen to try again.'); } }, 3 * 60_000);
+  try { await engine.startReceiver(); if (run !== listenRun) return; }
+  catch { if (run !== listenRun) return; stopListening(); status(statusId, 'The microphone is blocked. Allow it for this page, or use a code instead.', 'bad'); return; }
   status(statusId, 'Listening… play the sound on the other device, close by.');
   listenTimer = setInterval(async () => {
     if (decoding || !samples || !listenFor) return;
@@ -384,9 +387,12 @@ async function listen(statusId) {
 }
 function stopListening() {
   if (!listenFor && !listenTimer) return;
+  listenRun++; clearTimeout(listenEnd);
   listenFor = null; clearInterval(listenTimer); listenTimer = null; chunks = []; samples = 0;
   try { engine.stopReceiver(); } catch { /* not started */ }
 }
+
+addEventListener('pagehide', stopListening); // leaving the page turns the microphone off
 
 // ---- scanning a code with the camera (where the browser can read QR codes) ---------------------
 let scanStream = null, scanTimer = null, scanBack = null;

@@ -282,8 +282,11 @@ const exact = {
     'Conservée dans le magasin de clés de cet appareil. Les agents peuvent demander à l\'utiliser par son nom (vous approuvez chaque exécution); les outils d\'agent de VINAC Link ne renvoient pas sa valeur. Vous pourrez l\'envoyer à un appareil jumelé plus tard.',
   'Play it': 'La jouer', 'Receive by sound': 'Recevoir par le son', 'Receive over the network': 'Recevoir par le réseau',
   'Receive from your phone': 'Recevoir de votre téléphone', 'Sealing…': 'Scellement…', 'Stopped.': 'Arrêté.', 'Stopped listening.': 'Écoute arrêtée.',
-  'Listening for 3 minutes… Now press Send on the phone, close to this computer, volume up.': 'Écoute pendant 3 minutes… Appuyez maintenant sur Envoyer sur le téléphone, près de cet ordinateur, volume monté.',
-  'Listening for 3 minutes… Now press Send on the other computer and choose Sound.': 'Écoute pendant 3 minutes… Appuyez maintenant sur Envoyer sur l\'autre ordinateur et choisissez Son.',
+  'Getting the microphone ready…': 'Préparation du microphone…',
+  'Ready: listening for 3 minutes. Now press Send on the phone, close to this computer.': 'Prêt : écoute pendant 3 minutes. Appuyez maintenant sur Envoyer sur le téléphone, près de cet ordinateur.',
+  'Ready: listening for 3 minutes. Now press Send on the other computer and choose Sound.': 'Prêt : écoute pendant 3 minutes. Appuyez maintenant sur Envoyer sur l\'autre ordinateur et choisissez Son.',
+  'Stopped listening after 3 minutes. Press Receive… to try again.': 'Écoute arrêtée après 3 minutes. Appuyez sur Recevoir… pour réessayer.',
+  'The 3 minutes are over. Press Receive… to try again.': 'Les 3 minutes sont écoulées. Appuyez sur Recevoir… pour réessayer.',
   'Waiting 3 minutes for a key from a paired computer. Send it there now; it is accepted here without asking.': 'Attente de 3 minutes d\'une clé d\'un ordinateur jumelé. Envoyez-la maintenant de là-bas; elle est acceptée ici sans demander.',
   'Heard it. Unlocking…': 'Entendu. Déverrouillage…',
 

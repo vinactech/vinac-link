@@ -149,6 +149,8 @@ const hostPort = (ip, port) => (ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${
 const cleanName = v => String(v).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_NAME);
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+/** Removes values that were replaced. The new one is already saved, so a key store that refuses here is not an error. */
+const forgetAll = items => { for (const x of items) { try { forget(x.keystore, x.keyLabel); } catch { /* left behind, unused */ } } };
 // Strict input checks for everything that arrives from the network.
 const bin = (v, len) => { if (typeof v !== 'string') throw httpError(400, 'BAD_FIELD'); const x = fromB64u(v); if (x.length !== len) throw httpError(400, 'BAD_FIELD'); return x; };
 const binMax = (v, max) => { if (typeof v !== 'string' || v.length > Math.ceil(max * 4 / 3) + 4) throw httpError(400, 'BAD_FIELD'); return fromB64u(v); };
@@ -251,7 +253,9 @@ export class Daemon {
     this.auto = new AutoResponder(this);
     this.online = new Map();       // peer id -> { online, at }
     this.verifying = new Set();    // addresses being checked
-    this.receiveUntil = 0;         // the person pressed "Receive a secret" until then
+    this.receiveUntil = 0;         // the person pressed "Receive a secret" until then…
+    this.receiveVia = null;        // …by 'sound' or over the 'network', whichever they chose
+    this.receiveId = null;         // …and which press of Receive opened it
     this.ipLimiter = new RateLimiter(300);
     this.handshakeLimiter = new RateLimiter(30);
     this.peerMsgLimiter = new RateLimiter(120);
@@ -2731,15 +2735,30 @@ export class Daemon {
     return { peer, id: sid, frame, name: n };
   }
 
-  receiving() { return Date.now() < this.receiveUntil; }
-  setReceiving(on) { this.receiveUntil = on ? Date.now() + RECEIVE_WINDOW_MS : 0; }
+  /** Is the person receiving now (by that way, when one is given)? */
+  receiving(via) { return Date.now() < this.receiveUntil && (!via || via === this.receiveVia); }
+  /** Receive opens one way only: "By sound" never lets a key in over the network without Accept.
+   *  Closing with an id closes only that press of Receive, not a newer one (another open page). */
+  setReceiving(on, { via, id } = {}) {
+    const tag = typeof id === 'string' && /^[0-9a-z]{1,40}$/.test(id) ? id : null;
+    if (!on) {
+      if (tag && this.receiveId && tag !== this.receiveId) return;
+      this.receiveUntil = 0; this.receiveVia = null; this.receiveId = null;
+      return;
+    }
+    this.receiveVia = via === 'sound' ? 'sound' : 'network';
+    this.receiveId = tag;
+    this.receiveUntil = Date.now() + RECEIVE_WINDOW_MS;
+  }
 
   /** Opens a secret frame heard by sound or received over Wi-Fi, and stores it. It is accepted at once
-   *  when the person pressed Receive, when this device asked for that name in the last hour, or when
+   *  when the person pressed Receive for that way (sound or network), when this device asked for that name in the last hour, or when
    *  that device is in Auto mode; otherwise it is kept as an offer that waits for Accept on this page
-   *  and can't be used before. By sound it only arrives while the person listens. */
+   *  and can't be used before. By sound it only arrives while the person listens.
+   *  "Already received" is said only for a secret that was saved: the id is remembered after the save,
+   *  so one refused here (limits, a full or locked store) can simply be sent again. */
   receiveSecret(bytes, via) {
-    if (via === 'sound' && !this.receiving()) throw httpError(409, 'NOT_RECEIVING: the person on that device must press "Receive…" and choose "By sound" first.');
+    if (via === 'sound' && !this.receiving('sound')) throw httpError(409, 'NOT_RECEIVING: the person on that device must press "Receive…" and choose "By sound" first.');
     const b = Buffer.from(bytes);
     if (via === 'sound' && b[0] === PHONE_SECRET) return this.receivePhoneSecret(b);
     if (!secretFrameLooksValid(b)) throw httpError(400, 'That did not sound like a complete VINAC Link secret. Try again.');
@@ -2762,12 +2781,17 @@ export class Daemon {
       if (!NAME_PATTERN.test(name) || !SECRET_ID.test(id)) throw httpError(400, 'Malformed secret.');
       if (Math.abs(Date.now() - sentAt) > CLOCK_SKEW_MS) throw httpError(400, 'That secret is too old (or the two clocks differ by over 10 minutes). Send it again.');
       const from = { id: peer.id, name: peer.name };
-      if (!this.store.rememberOnce(`s|${peer.id}|${id}`, sentAt + REPLAY_KEEP_MS)) return { duplicate: true, id, name, from };
+      const seenKey = `s|${peer.id}|${id}`, keepUntil = sentAt + REPLAY_KEEP_MS;
+      const s = this.store.secrets();
+      const have = s.items.find(x => x.id === id && x.from?.id === peer.id); // saved, but a crash came before it was remembered
+      if (this.store.remembered(seenKey) || have) {
+        if (have) this.store.rememberOnce(seenKey, keepUntil);
+        return { duplicate: true, id, name, from, ...(have ? { pending: !!have.pending, offered: !!have.offered } : {}) };
+      }
       if (!this.peerSecretLimiter.allow(peer.id)) throw httpError(429, 'Too many secrets from that device; wait a minute.');
       const askKey = `${peer.id}|${name}`;
       const asked = (this.secretAsks.get(askKey) || 0) > Date.now();
-      const accept = this.receiving() || asked || this.fw.modeOf(peer.id) === 'auto';
-      const s = this.store.secrets();
+      const accept = this.receiving(via === 'sound' ? 'sound' : 'network') || asked || this.fw.modeOf(peer.id) === 'auto';
       if (s.items.length >= MAX_SECRETS) throw httpError(507, `This device already holds ${MAX_SECRETS} secrets. Delete some first.`);
       if (!accept && s.items.filter(x => x.offered && x.from.id === peer.id).length >= MAX_OFFERS_PER_PEER) throw httpError(429, 'Too many secrets from that device are waiting to be accepted.');
       const label = `agentlink.secret.${id}`;
@@ -2775,16 +2799,18 @@ export class Daemon {
       const existing = s.items.find(x => x.from.id === peer.id && x.name === name && !x.pending && !x.offered);
       // An earlier copy of the same name from that device that still waits (replacement or offer) is superseded.
       const waiting = x => x.from.id === peer.id && x.name === name && (x.pending || x.offered);
-      for (const old of s.items.filter(waiting)) forget(old.keystore, old.keyLabel);
+      const replaced = s.items.filter(waiting); // their stored values go only after the new one is saved
       s.items = s.items.filter(x => !waiting(x));
       const item = { id, name, from, receivedAt: new Date().toISOString(), sentAt: new Date(sentAt).toISOString(), via, keystore: w.kind, keyLabel: label, wrapped: w.stored, ...(w.vault ? { vault: true } : {}) };
       if (!accept) Object.assign(item, { offered: true, ...(existing ? { replaces: existing.id } : {}) });
-      else if (existing && asked) { forget(existing.keystore, existing.keyLabel); s.items = s.items.filter(x => x.id !== existing.id); } // it asked: the new value replaces the old
+      else if (existing && asked) { replaced.push(existing); s.items = s.items.filter(x => x.id !== existing.id); } // it asked: the new value replaces the old
       else if (existing) Object.assign(item, { pending: true, replaces: existing.id });
-      if (asked) this.secretAsks.delete(askKey);
       this.fileArrivedKey(item, peer);
       s.items.push(item);
-      this.store.saveSecrets(s);
+      this.saveNewSecret(s, w, label);
+      this.store.rememberOnce(seenKey, keepUntil);
+      forgetAll(replaced);
+      if (asked) this.secretAsks.delete(askKey);
       this.logNote({ id: `s-${id}`, dir: 'in', peer, read: false, by: 'person', text: item.offered
         ? `Secret "${name}" offered by ${peer.name}. It waits for the person to accept it on this device; until then nothing can use it.`
         : item.pending
@@ -2803,8 +2829,16 @@ export class Daemon {
    * replaces the older copy.
    */
   receivePhoneSecret(b) {
-    const { phone, name, value } = this.phones.open(b);
-    return this.keepOwnDeviceSecret({ id: `phone-${phone.id}`, name: phone.name, phone: true }, name, value, 'sound');
+    const { phone, name, value, commit } = this.phones.open(b);
+    const kept = this.keepOwnDeviceSecret({ id: `phone-${phone.id}`, name: phone.name, phone: true }, name, value, 'sound');
+    commit(); // only now is this sound used up
+    return kept;
+  }
+
+  /** Saves the list with a new secret in it; if that fails, its value doesn't stay in the key store. */
+  saveNewSecret(s, w, label) {
+    try { this.store.saveSecrets(s); }
+    catch (e) { forgetAll([{ keystore: w.kind, keyLabel: label }]); throw e; }
   }
 
   /**
@@ -2822,10 +2856,10 @@ export class Daemon {
       const id = randomBytes(8).toString('hex');
       const label = `agentlink.secret.${id}`;
       const w = this.wrapValue(label, value); // fails closed; sealed to the vault when it has a passphrase
-      for (const o of old) forget(o.keystore, o.keyLabel);
       s.items = s.items.filter(x => !old.includes(x));
       s.items.push({ id, name, from, receivedAt: new Date().toISOString(), via, keystore: w.kind, keyLabel: label, wrapped: w.stored, ...(w.vault ? { vault: true } : {}) });
-      this.store.saveSecrets(s);
+      this.saveNewSecret(s, w, label);
+      forgetAll(old);
       this.log(`secret "${name}" ← ${from.phone ? 'phone' : 'browser'} ${from.name} by ${via}`);
       this.audit.add('secret.in', { [from.phone ? 'phone' : 'browser']: from.name, name, via, ...(old.length ? { replacement: true } : {}) });
       this.changed();
@@ -3025,11 +3059,11 @@ export class Daemon {
       const id = randomBytes(8).toString('hex');
       const label = `agentlink.secret.${id}`;
       const w = this.wrapValue(label, v); // fails closed; sealed to the vault when it has a passphrase
-      for (const o of old) forget(o.keystore, o.keyLabel);
       s.items = s.items.filter(x => !same(x));
       const from = { id: this.meId, name: this.device().name };
       s.items.push({ id, name: n, from, own: true, receivedAt: new Date().toISOString(), via: 'added', keystore: w.kind, keyLabel: label, wrapped: w.stored, ...(w.vault ? { vault: true } : {}), ...(p ? { project: p.id, env: ev } : {}) });
-      this.store.saveSecrets(s);
+      this.saveNewSecret(s, w, label);
+      forgetAll(old);
       this.audit.add('secret.added', { name: n, ...(old.length ? { replaced: true } : {}) });
       this.log(`secret "${n}" added on this device${old.length ? ' (replaced)' : ''}`);
       return { id, name: n, keystore: w.kind, replaced: old.length > 0 };
@@ -3383,7 +3417,7 @@ export class Daemon {
       }
       case 'GET /ui/secret/status': return sendJson(res, 200, { acked: !!this.outSecrets.get(String(url.searchParams.get('id')))?.acked });
       case 'POST /ui/secret/wifi': return sendJson(res, 200, await this.sendSecretWifi(body));
-      case 'POST /ui/secret/receive': this.setReceiving(body.on !== false); break;
+      case 'POST /ui/secret/receive': this.setReceiving(body.on !== false, { via: body.via, id: body.id }); break;
       case 'POST /ui/secret/heard': return sendJson(res, 200, this.receiveSecret(fromHex(String(body.hex || '')), 'sound'));
       case 'POST /ui/secrets/reveal': return sendJson(res, 200, this.revealSecret(body.id));
       case 'POST /ui/outbox/cancel': this.cancelQueued(String(body.id ?? '')); return sendJson(res, 200, state({}));
